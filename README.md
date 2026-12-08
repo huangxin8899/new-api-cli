@@ -72,12 +72,12 @@ new-api-cli skills read new-api-shared
 
 | 类型 | 获取方式 | 有效期 | 适用场景 |
 | --- | --- | --- | --- |
-| **系统访问令牌（推荐）** | 网页端个人设置页，或 `auth token` | 长期 | CLI、CI、Agent |
+| **系统访问令牌（推荐）** | 网页端「个人设置 → 系统访问令牌」创建 | 长期（可设过期） | CLI、CI、Agent |
 | **密码登录** | `auth login -u <用户名>` | 短期，会过期 | 临时排查 |
 
 ```bash
-# 系统访问令牌（推荐）
-new-api-cli auth login --token 1234abcd...
+# 系统访问令牌（推荐；新版令牌以 nap_ 开头，可限定权限范围）
+new-api-cli auth login --token nap_1234abcd...
 
 # 用户名密码（密码交互式询问，不进 shell 历史）
 new-api-cli auth login -u admin
@@ -85,14 +85,19 @@ new-api-cli auth login -u admin
 # 开启了两步验证的账号
 new-api-cli auth login -u admin --code 123456
 
-# 密码登录后换成长期令牌
-new-api-cli auth login -u admin --generate-token
-
 # 查看 / 退出
 new-api-cli auth status
 new-api-cli auth whoami
 new-api-cli auth logout
 ```
+
+> **新版服务端的令牌变化**：系统访问令牌改为带权限范围（scope）的 `nap_` 令牌，
+> 且创建接口只对浏览器会话开放 —— CLI 不再提供 `auth token` / `--generate-token`，
+> 请到网页端创建。权限不足时命令返回退出码 5；旧版令牌仍可使用，但服务端会在升级后
+> 约 30 天退役。
+>
+> 站点启用密码登录加密（`PASSWORD_LOGIN_ENCRYPTION_ENABLED`）时，CLI 会自动获取
+> 公钥并加密密码，无需额外配置。
 
 > **注意区分两种「令牌」**：`auth` 管理的是**管理后台令牌**（操作 CLI 用）；`token` 命令管理的是**API 调用令牌**（`sk-...`，给客户端调模型用）。
 
@@ -182,8 +187,9 @@ new-api-cli api PUT /api/option/ --data '{"key":"AutoDisable","value":"true"}'
 | `user` | 用户管理：创建、启停、提权、额度 | 管理员 |
 | `model` | 模型元数据与可用模型 | 混合 |
 | `redemption` | 兑换码批量签发与管理 | 管理员 |
-| `log` | 调用日志与用量统计 | 混合 |
-| `data` | 额度消耗的按日聚合统计 | 混合 |
+| `log` | 调用日志、用量统计与 NDJSON 导出 | 混合 |
+| `data` | 额度消耗的按日聚合统计、性能汇总 | 混合 |
+| `audit` | 操作审计与安全事件 | 混合 |
 | `option` | 站点系统设置 | 超级管理员 |
 | `status` | 站点状态、公告、定价、性能指标 | 混合 |
 | `api` | 通用 HTTP 调用 | 取决于目标接口 |
@@ -211,7 +217,8 @@ new-api-cli skills read new-api-channel/references/new-api-channel-health.md
 | `new-api-channel` | 上游渠道 |
 | `new-api-token` | `sk-` 调用令牌 |
 | `new-api-user` | 站点用户 |
-| `new-api-log` | 调用日志与用量统计 |
+| `new-api-log` | 调用日志、用量统计与导出 |
+| `new-api-audit` | 操作审计与安全事件 |
 | `new-api-model` | 模型元数据 |
 | `new-api-redemption` | 兑换码 |
 | `new-api-option` | 站点系统设置 |
@@ -251,9 +258,19 @@ new-api-cli channel test 7
 new-api-cli channel test 7 --model gpt-4o
 
 # 余额与模型
-new-api-cli channel balance --all
+new-api-cli channel balance --all         # 启动后台刷新任务，返回 task_id
+new-api-cli channel balance-task <task_id> # 查看刷新进度
 new-api-cli channel models --enabled
 new-api-cli channel models --fetch 7      # 向上游拉真实支持的模型
+
+# 优先级顺序
+new-api-cli channel priority list
+new-api-cli channel priority move 7 --before 3 --preview
+
+# 渠道类型默认地址 / 自托管推理状态
+new-api-cli channel default-base-urls
+new-api-cli channel vllm-status 7
+new-api-cli channel sglang-status 8
 
 # 按标签批量操作
 new-api-cli channel tag set 7 8 9 --tag openai-pool
@@ -272,6 +289,11 @@ new-api-cli token search --keyword prod
 # 创建
 new-api-cli token create --name prod --unlimited
 new-api-cli token create --name trial --quota 500000 --expired-at 2026-12-31
+
+# auto 分组（自动路由到若干子分组）
+new-api-cli token auto-groups
+new-api-cli token create --name auto-x --group auto --auto-groups default,vip --unlimited
+new-api-cli token update 12 --auto-groups default
 
 # 取明文 key（敏感操作，需确认）
 new-api-cli token key 12
@@ -319,9 +341,32 @@ new-api-cli data list --since 30d --format table
 new-api-cli data users --since 30d
 new-api-cli data self
 new-api-cli data flow --self
+new-api-cli data perf-metrics --hours 24
+
+# 导出日志（NDJSON，过滤参数同 list / self）
+new-api-cli log export --since 24h > logs.ndjson
+new-api-cli log export --type error --since 7d --output errors.ndjson
+new-api-cli log self-export --since 30d --output my-logs.ndjson
 ```
 
 时间参数支持相对（`24h`、`7d`）与绝对（`2026-01-31`、`2026-01-31 10:00:00`、Unix 秒）两种写法。
+
+### 审计
+
+```bash
+new-api-cli audit list --since 24h --format table
+new-api-cli audit list --category access_token --success false --since 7d
+new-api-cli audit list --request-id abc123
+new-api-cli audit self --since 7d
+```
+
+### 模型元数据
+
+```bash
+new-api-cli model square-usage --days 7
+new-api-cli model delete-batch 7 8 --yes
+new-api-cli model delete-batch 7 --remove-from-channels --remove-pricing --yes
+```
 
 ### 兑换码
 
@@ -331,6 +376,7 @@ new-api-cli redemption create --name 双十一 --quota 500000 --count 10
 
 new-api-cli redemption list --format table
 new-api-cli redemption update 7 --status 2
+new-api-cli redemption delete-batch 1 2 3 --yes   # 按 ID 批量删除（最多 1000 个）
 new-api-cli redemption prune --yes     # 清理已失效
 ```
 
@@ -344,6 +390,16 @@ new-api-cli option get ModelRatio --raw           # 只输出裸值
 # 写入（高危，影响线上行为）
 new-api-cli option set DisplayInCurrencyEnabled true --yes
 new-api-cli option set ModelRatio --value-file @ratio.json --yes
+
+# 请求策略（重试、自动禁用、渠道亲和）
+new-api-cli option request-policy list
+new-api-cli option request-policy set RetryTimes=2 --yes
+
+# 模型定价（表达式计价）
+new-api-cli option model-pricing get --model gpt-4o
+new-api-cli option model-pricing issues
+new-api-cli option model-pricing preview --data @pricing.json
+new-api-cli option model-pricing update --data @changes.json --yes
 ```
 
 > 服务端会过滤掉以 `Token` / `Secret` / `Key` / `api_key` 结尾的敏感项，`list` 看不到它们的值，但仍可用 `set` 写入。
@@ -354,6 +410,9 @@ new-api-cli option set ModelRatio --value-file @ratio.json --yes
 new-api-cli status                    # 公开接口，无需登录
 new-api-cli status --base-url https://api.example.com   # 排查连通性
 new-api-cli status pricing
+new-api-cli status rankings --period week
+new-api-cli status perf-metrics --model gpt-4o --hours 24
+new-api-cli status terms / refund-policy / contact
 new-api-cli status perf
 new-api-cli status instances
 ```
@@ -546,7 +605,7 @@ new-api-cli data users --since 30d --format csv > usage-$(date +%Y%m).csv
 - **优先用系统访问令牌**，别在命令行写密码 —— `-p` 会进入 shell 历史与进程列表
 - **`--key` / `--value-file` 支持 `@file` 与 `-`**，用它们传密钥，避免密钥出现在命令行
 - `channel key`、`token key` 会把凭证**明文打印到 stdout**，注意共享终端与日志留存
-- `auth token` 生成新令牌会**立即作废旧令牌**，包括其他机器上正在用的那一份
+- 新版系统访问令牌（`nap_`）带权限范围，按最小权限创建；删除或重发令牌会让使用它的所有机器立即失效
 - `credentials.json` 为 0600；`config show` / `auth list` 中令牌一律脱敏
 - 服务端返回的字段在渲染前会被清理掉 ANSI 转义与控制字符，避免终端注入
 
@@ -568,6 +627,8 @@ go test ./cmd/ -v     # 端到端测试（带模拟服务端）
 ├── skills/                 # Agent 技能文档，一个子目录一个技能
 ├── cmd/                    # 命令树，一个子目录一个域
 │   ├── root.go             # 全局 flag、分组、错误分发
+│   ├── audit/              # 操作审计
+│   ├── auth/               # 登录、令牌与密码加密（password_crypto.go）
 │   └── e2e_test.go         # 端到端测试（模拟 New API 服务端）
 ├── internal/
 │   ├── client/             # HTTP 客户端：信封解析、错误翻译、翻页

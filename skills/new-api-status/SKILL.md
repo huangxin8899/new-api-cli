@@ -1,7 +1,7 @@
 ---
 name: new-api-status
 version: 1.0.0
-description: "New API 站点状态与公开信息：站点版本与配置探测（无需登录）、公告、关于页、模型价格表、relay 侧可用模型、运行时性能指标、集群实例列表。当用户问「站点通不通」「什么版本」「价格表」「集群有几个节点」时使用。"
+description: "New API 站点状态与公开信息：站点版本与配置探测（无需登录）、公告、关于页、模型价格表、排行榜与公开性能指标、法务内容、relay 侧可用模型、运行时性能指标、集群实例列表。当用户问「站点通不通」「什么版本」「价格表」「集群有几个节点」时使用。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -22,10 +22,23 @@ metadata:
 | `status notice` | **无需登录** | 站点公告 |
 | `status about` | **无需登录** | 关于页内容 |
 | `status pricing` | 已登录 | 模型价格表 |
+| `status rankings` | 无需登录 | 站点排行榜（`--period week/month`） |
+| `status perf-metrics` | 无需登录 | 公开的模型性能指标 |
+| `status terms` / `refund-policy` / `contact` | 无需登录 | 交付条款、退款政策、联系方式 |
 | `status models` | 已登录 | relay 侧可用模型 |
 | `status test` | 管理员 | 触发站点自检 |
 | `status perf` | 超管 | 运行时性能指标 |
 | `status instances` | 超管 | 集群实例列表 |
+
+```bash
+new-api-cli status rankings --period week
+new-api-cli status perf-metrics --model gpt-4o --hours 24
+new-api-cli status perf-metrics --hours 72 --recent-model gpt-4o
+new-api-cli status refund-policy
+```
+
+`status perf`（超管，`/api/performance/stats`）与 `status perf-metrics`（公开，
+`/api/perf-metrics`）不是一回事：前者是站点进程指标，后者是面向用户的模型性能。
 
 ## 排查连通性的第一步
 

@@ -35,8 +35,13 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newNoticeCmd(f),
 		newAboutCmd(f),
 		newPricingCmd(f),
+		newRankingsCmd(f),
 		newModelsCmd(f),
 		newPerfCmd(f),
+		newPerfMetricsCmd(f),
+		newTermsCmd(f),
+		newRefundPolicyCmd(f),
+		newContactCmd(f),
 		newInstancesCmd(f),
 	)
 	return cmd
@@ -102,6 +107,101 @@ func newPricingCmd(f *cmdutil.Factory) *cobra.Command {
 			return f.RunSingle(cmdutil.Context(cmd), client.Request{
 				Method: "GET",
 				Path:   "/api/pricing",
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newRankingsCmd(f *cmdutil.Factory) *cobra.Command {
+	var period string
+	cmd := &cobra.Command{
+		Use:     "rankings",
+		Short:   "读取站点排行榜（公开）",
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli status rankings\n  new-api-cli status rankings --period month",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/rankings",
+				Query:  cmdutil.NewQuery().Str("period", period).Values(),
+				NoAuth: true,
+			})
+		},
+	}
+	cmd.Flags().StringVar(&period, "period", "week", "统计周期：week | month（以站点支持为准）")
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newPerfMetricsCmd(f *cmdutil.Factory) *cobra.Command {
+	var modelName, group string
+	var hours int
+	var recentModels []string
+	cmd := &cobra.Command{
+		Use:   "perf-metrics",
+		Short: "读取公开的模型性能指标",
+		Long: `读取模型性能指标（公开接口，无需登录）。
+
+指定 --model 时读取该模型的明细（可加 --group、--hours）；
+不指定时读取汇总，可用 --hours 与 --recent-model 控制时间窗。`,
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli status perf-metrics\n  new-api-cli status perf-metrics --model gpt-4o --hours 24\n  new-api-cli status perf-metrics --hours 72 --recent-model gpt-4o",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			q := cmdutil.NewQuery().Int("hours", hours).Str("group", group)
+			if modelName != "" {
+				q.Str("model", modelName)
+				return f.RunSingle(cmdutil.Context(cmd), client.Request{
+					Method: "GET",
+					Path:   "/api/perf-metrics",
+					Query:  q.Values(),
+					NoAuth: true,
+				})
+			}
+			for _, m := range recentModels {
+				if m != "" {
+					q.Values().Add("recent_model", m)
+				}
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/perf-metrics/summary",
+				Query:  q.Values(),
+				NoAuth: true,
+			})
+		},
+	}
+	cmd.Flags().StringVar(&modelName, "model", "", "查看指定模型的明细")
+	cmd.Flags().StringVar(&group, "group", "", "按分组过滤（配合 --model）")
+	cmd.Flags().IntVar(&hours, "hours", 24, "统计最近多少小时")
+	cmd.Flags().StringSliceVar(&recentModels, "recent-model", nil, "汇总里额外包含的模型，可重复")
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newTermsCmd(f *cmdutil.Factory) *cobra.Command {
+	return newPublicContentCmd(f, "terms", "读取站点交付条款", "/api/delivery-terms")
+}
+
+func newRefundPolicyCmd(f *cmdutil.Factory) *cobra.Command {
+	return newPublicContentCmd(f, "refund-policy", "读取站点退款政策", "/api/refund-policy")
+}
+
+func newContactCmd(f *cmdutil.Factory) *cobra.Command {
+	return newPublicContentCmd(f, "contact", "读取站点联系方式", "/api/contact-us")
+}
+
+func newPublicContentCmd(f *cmdutil.Factory, use, short, path string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   path,
+				NoAuth: true,
 			})
 		},
 	}

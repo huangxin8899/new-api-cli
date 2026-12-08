@@ -1,7 +1,7 @@
 ---
 name: new-api-option
 version: 1.0.0
-description: "New API 站点系统设置读写：列出与按前缀过滤设置项、读单项、写入设置（模型倍率 ModelRatio、额度换算 QuotaPerUnit、自动禁用开关、登录方式等）。当用户说「改模型倍率」「关掉注册」「调整额度单位」「站点设置在哪」时使用。需要超级管理员。"
+description: "New API 站点系统设置读写：列出与按前缀过滤设置项、读单项、写入设置（模型倍率 ModelRatio、额度换算 QuotaPerUnit、自动禁用开关、登录方式等），请求策略与模型定价配置。当用户说「改模型倍率」「关掉注册」「调整额度单位」「站点设置在哪」时使用。需要超级管理员。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -37,6 +37,31 @@ new-api-cli option get ModelRatio --raw > ModelRatio.bak.json
 | `list` / `ls` | read | 列出全部设置项 |
 | `get <key>` | read | 读单项 |
 | `set <key> [value]` | **high-risk-write** | 写入 |
+| `request-policy list` | read | 读取请求策略（重试、禁用、亲和） |
+| `request-policy set <k=v>...` | **high-risk-write** | 修改请求策略 |
+| `model-pricing get` | read | 读取模型定价配置 |
+| `model-pricing issues` | read | 列出定价配置问题 |
+| `model-pricing preview --data` | read | 预览定价效果（不落库） |
+| `model-pricing convert --data` | read | 旧版定价转表达式草稿 |
+| `model-pricing update --data` | **high-risk-write** | 提交定价变更 |
+
+## 请求策略与模型定价
+
+```bash
+# 请求策略：key=value，可一次改多项
+new-api-cli option request-policy list
+new-api-cli option request-policy set RetryTimes=2 --yes
+new-api-cli option request-policy set AutomaticDisableChannelEnabled=true --yes
+
+# 模型定价：开关的请求体结构较复杂，直接传 JSON
+new-api-cli option model-pricing get --model gpt-4o
+new-api-cli option model-pricing issues
+new-api-cli option model-pricing preview --data @pricing.json
+new-api-cli option model-pricing update --data @changes.json --yes
+```
+
+`update` 要求请求体形如 `{"changes":[...]}`。变更会立即影响计费，先 `preview`
+或用 `issues` 检查。
 
 ## 读取
 

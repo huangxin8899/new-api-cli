@@ -54,10 +54,14 @@ new-api-cli config init --base-url https://api.example.com --profile-name prod -
 | CLI / CI / Agent（推荐） | `new-api-cli auth login --token <系统访问令牌>` |
 | 临时排查 | `new-api-cli auth login -u admin`（密码交互式询问，不进 shell 历史） |
 | 账号开了两步验证 | `new-api-cli auth login -u admin --code 123456` |
-| 密码登录换长期令牌 | `new-api-cli auth login -u admin --generate-token` |
 | 退出 | `new-api-cli auth logout` |
 
-系统访问令牌在 New API 网页端「个人设置 → 系统访问令牌」生成。
+系统访问令牌在 New API 网页端「个人设置 → 系统访问令牌」**创建**：
+
+- 新版服务端只允许浏览器会话创建这类令牌（带安全验证），CLI 无法代为生成，也不再有 `auth token` 命令。
+- 新令牌以 `nap_` 开头，并带**权限范围（scope）**。CLI 的命令各需要对应 scope，例如 `channel:read`、`channel:write`、`log:read`、`option:read`。权限不足时返回退出码 5 / `forbidden`。
+- 旧版兼容令牌仍可使用，但服务端会在升级后约 30 天退役，建议尽早换成 `nap_` 令牌。
+- 站点开启密码登录加密（`PASSWORD_LOGIN_ENCRYPTION_ENABLED`）时，CLI 会自动获取公钥加密密码，无需额外参数。
 
 **Agent 与 CI 完全不需要配置文件**，纯环境变量即可：
 
@@ -75,13 +79,11 @@ new-api-cli channel list --jq '.[].name'
 
 | | 管什么 | 长什么样 | 谁用 |
 |---|---|---|---|
-| `auth` 域 | **管理后台令牌**（系统访问令牌 / PAT） | 一串 hex | CLI 自己，用来调管理接口 |
+| `auth` 域 | **管理后台令牌**（系统访问令牌 / PAT） | `nap_...`（旧令牌为纯 hex） | CLI 自己，用来调管理接口 |
 | `token` 域 | **API 调用令牌** | `sk-...` | 客户端，用来调模型 |
 
 用户说"生成一个 key 给我调用模型" → `new-api-cli token create`。
-用户说"CLI 登录不上了" → `auth` 域。
-
-`auth token` 会生成新的系统访问令牌并**立即作废旧的**，包括其他机器、其他 CI 上正在用的那一份 —— 属于 high-risk-write。
+用户说"CLI 登录不上了" → `auth` 域；令牌要重新创建时引导去网页端，**不要**尝试用 API 创建。
 
 ### 多实例（profile）
 
@@ -163,10 +165,11 @@ new-api-cli channel delete 7 --yes --dry-run    # 预演，安全
 | `channel tag disable` | 批量禁用一整个标签下的渠道 |
 | `token key` / `token delete` | 打印调用凭证 / 使用该 key 的调用立即失败 |
 | `user manage` / `user delete` | 提权降权、删号，用户令牌立即失效 |
-| `option set` | 直接改线上行为（计费、登录开关） |
-| `redemption delete` / `prune` | 兑换码不可恢复 |
+| `option set` / `option request-policy set` | 直接改线上行为（计费、重试与禁用策略） |
+| `option model-pricing update` | 立即影响线上计费 |
+| `redemption delete` / `delete-batch` / `prune` | 兑换码不可恢复 |
+| `model delete-batch` | 可同时从渠道移除模型并删除定价 |
 | `config remove` | 删除 profile 与其令牌 |
-| `auth token` | 作废其他机器上的系统访问令牌 |
 | `api`（通用调用） | 方法由调用方决定，一律按最高风险处理 |
 
 ## 输出格式与过滤
@@ -237,7 +240,8 @@ new-api-cli --insecure channel list                      # 自签名证书的私
 | 上游渠道、连通性、"某模型没法调用"、余额 | [`../new-api-channel/SKILL.md`](../new-api-channel/SKILL.md) |
 | `sk-` 调用令牌、额度、过期 | [`../new-api-token/SKILL.md`](../new-api-token/SKILL.md) |
 | 站点用户、提权、封号、额度 | [`../new-api-user/SKILL.md`](../new-api-user/SKILL.md) |
-| 调用日志、用量统计、错误排查、成本 | [`../new-api-log/SKILL.md`](../new-api-log/SKILL.md) |
+| 调用日志、用量统计、错误排查、成本、日志导出 | [`../new-api-log/SKILL.md`](../new-api-log/SKILL.md) |
+| 操作审计、谁改了什么、登录/令牌安全事件 | [`../new-api-audit/SKILL.md`](../new-api-audit/SKILL.md) |
 | 模型元数据、定价页缺信息 | [`../new-api-model/SKILL.md`](../new-api-model/SKILL.md) |
 | 兑换码批量签发 | [`../new-api-redemption/SKILL.md`](../new-api-redemption/SKILL.md) |
 | 站点系统设置、倍率、开关 | [`../new-api-option/SKILL.md`](../new-api-option/SKILL.md) |

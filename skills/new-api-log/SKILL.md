@@ -1,7 +1,7 @@
 ---
 name: new-api-log
 version: 1.0.0
-description: "New API 调用日志与用量统计：按时间/用户/模型/渠道/令牌/请求 ID 查日志，统计 RPM/TPM 与消耗额度，按日聚合与额度流水。当用户问「最近有多少错误」「某个请求为什么失败」「这个月花了多少」「谁用得最多」「某模型的调用量」时使用。"
+description: "New API 调用日志与用量统计：按时间/用户/模型/渠道/令牌/请求 ID 查日志，统计 RPM/TPM 与消耗额度，按日聚合与额度流水，导出 NDJSON。当用户问「最近有多少错误」「某个请求为什么失败」「这个月花了多少」「谁用得最多」「某模型的调用量」时使用。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -29,10 +29,13 @@ metadata:
 | [`log self`](references/new-api-log-query.md) | 已登录 | 自己的调用日志 |
 | `log stat` | 管理员 | 全站消耗额度与 RPM/TPM |
 | `log self-stat` | 已登录 | 自己的消耗额度与 RPM/TPM |
+| `log export` | 管理员 | 按条件导出全站日志为 NDJSON |
+| `log self-export` | 已登录 | 导出自己的日志为 NDJSON |
 | [`data list`](references/new-api-data-usage.md) | 管理员 | 全站按日消耗 |
 | [`data users`](references/new-api-data-usage.md) | 管理员 | 按用户汇总消耗 |
 | `data self` | 已登录 | 自己的按日消耗 |
 | `data flow` | 混合 | 额度流水（充值、消耗、退款） |
+| `data perf-metrics` | 管理员 | 仪表盘模型性能汇总 |
 
 全部只读（`read`）。
 
@@ -66,6 +69,22 @@ metadata:
 ```
 
 `log` 系列不传时间就是全量（很慢，慎用 `--all`）。`data` 系列默认最近 7 天。
+
+## 导出日志
+
+`log export` / `log self-export` 把匹配的日志按 NDJSON（每行一条 JSON）输出，
+服务端在流末尾追加的结果信封会被 CLI 剥掉：
+
+```bash
+new-api-cli log export --since 24h > logs.ndjson
+new-api-cli log export --type error --since 7d --output errors.ndjson
+new-api-cli log self-export --since 30d --output my-logs.ndjson
+```
+
+- 导出**不受 `--format` 影响**，永远是 NDJSON。
+- 过滤参数与 `log list` / `log self` 相同。
+- 服务端会限制可导出的时间跨度；同一用户同时只能跑一个导出任务。
+- `log self-export` 需要站点开启「用户日志导出」，否则返回权限错误。
 
 ## 最短路径
 

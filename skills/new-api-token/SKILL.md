@@ -1,7 +1,7 @@
 ---
 name: new-api-token
 version: 1.0.0
-description: "New API 的 sk- 调用令牌管理：创建/列出/搜索令牌、取明文 key、改额度与过期时间、限制模型与 IP、删除。当用户说「给我一个 key 调模型」「令牌额度用完了」「令牌过期」「限制某个 key 只能用某模型」时使用。不负责：CLI 自己的登录令牌（走 new-api-shared 的 auth 域）。"
+description: "New API 的 sk- 调用令牌管理：创建/列出/搜索令牌、auto 分组子分组、取明文 key、改额度与过期时间、限制模型与 IP、删除。当用户说「给我一个 key 调模型」「令牌额度用完了」「令牌过期」「限制某个 key 只能用某模型」时使用。不负责：CLI 自己的登录令牌（走 new-api-shared 的 auth 域）。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -31,6 +31,7 @@ metadata:
 | `list` / `ls` | read | 列出我的令牌（key 为掩码） |
 | `search` | read | 按名称或 key 片段搜索 |
 | `get <id>` | read | 单个详情（key 为掩码） |
+| `auto-groups` | read | auto 分组可选的分组与数量上限 |
 | [`create`](references/new-api-token-create.md) | write | 创建令牌 |
 | [`update <id>`](references/new-api-token-update.md) | write | 改额度、过期、限制、状态 |
 | `key <id>...` | **high-risk-write** | 取明文 key |
@@ -58,6 +59,22 @@ new-api-cli token get 12
 | `expired_time` | Unix 秒；`-1` 表示永不过期 |
 | `model_limits_enabled` / `model_limits` | 是否限制模型、限制哪些 |
 | `group` | 令牌所属分组，决定可用模型与倍率 |
+| `auto_groups` | `group=auto` 时参与自动路由的子分组列表 |
+| `allow_user_quota_query` | 是否允许用此令牌查询所属用户的额度 |
+
+## auto 分组
+
+`group=auto` 的令牌可以在若干可选子分组之间自动路由：
+
+```bash
+new-api-cli token auto-groups                       # 可选分组与 max_count
+new-api-cli token create --name auto-x --group auto \
+  --auto-groups default,vip --unlimited
+new-api-cli token update 12 --auto-groups default    # 改子分组（传空字符串清除）
+```
+
+`--auto-groups` 只在 `group=auto` 时有意义；`--cross-group-retry` 同样如此。
+`--allow-user-quota-query` 控制该令牌能否查询用户额度；新建时服务端默认开启。
 
 用户抱怨"key 突然不能用了"，先看 `status`：3 是额度耗尽（补额度），4 是过期（改 `--expired-at`），2 是被禁用。
 

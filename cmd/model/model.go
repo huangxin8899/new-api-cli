@@ -32,7 +32,77 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newCreateCmd(f),
 		newUpdateCmd(f),
 		newDeleteCmd(f),
+		newDeleteBatchCmd(f),
+		newSquareUsageCmd(f),
 	)
+	return cmd
+}
+
+func newSquareUsageCmd(f *cmdutil.Factory) *cobra.Command {
+	var days int
+	cmd := &cobra.Command{
+		Use:   "square-usage",
+		Short: "模型广场用量排行（需管理员）",
+		Long: `按最近 N 天的调用量统计模型广场中各模型的用量。
+
+days 需要落在站点允许的模型广场排序天数范围内。`,
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli model square-usage --days 7",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/models/square_usage",
+				Query:  cmdutil.NewQuery().Int("days", days).Values(),
+			})
+		},
+	}
+	cmd.Flags().IntVar(&days, "days", 7, "统计最近多少天")
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newDeleteBatchCmd(f *cmdutil.Factory) *cobra.Command {
+	var removeFromChannels, removePricing bool
+	cmd := &cobra.Command{
+		Use:   "delete-batch <id>...",
+		Short: "批量删除模型元数据（需管理员）",
+		Long: `一次删除多条模型元数据。
+
+--remove-from-channels 会把该模型从所有渠道的模型列表里移除；
+--remove-pricing 会同时删除定价（仅超级管理员可用）。
+
+两项都会影响线上路由与计费，默认不做。`,
+		Args:    cobra.MinimumNArgs(1),
+		Example: "  new-api-cli model delete-batch 7 8 --yes\n  new-api-cli model delete-batch 7 --remove-from-channels --yes",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ids, err := cmdutil.ParseIDs(args, "<id>")
+			if err != nil {
+				return err
+			}
+			action := fmt.Sprintf("批量删除 %d 条模型元数据 %v", len(ids), ids)
+			if removeFromChannels {
+				action += "（并从渠道移除）"
+			}
+			if removePricing {
+				action += "（并删除定价）"
+			}
+			if err := f.Confirm(action); err != nil {
+				return err
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "POST",
+				Path:   "/api/models/delete",
+				Body: map[string]any{
+					"model_ids":            ids,
+					"remove_from_channels": removeFromChannels,
+					"remove_pricing":       removePricing,
+				},
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&removeFromChannels, "remove-from-channels", false, "同时从所有渠道的模型列表中移除")
+	cmd.Flags().BoolVar(&removePricing, "remove-pricing", false, "同时删除定价（需超级管理员）")
+	cmdutil.SetRisk(cmd, cmdutil.RiskHighRisk)
 	return cmd
 }
 

@@ -14,7 +14,7 @@ import (
 type CredentialKind string
 
 const (
-	// KindPAT 是「系统访问令牌」，在 New API 个人设置页或 `auth token` 生成，
+	// KindPAT 是「系统访问令牌」，在 New API 网页端个人设置页创建，
 	// 长期有效，是 CLI 与 CI 的推荐凭据。
 	KindPAT CredentialKind = "pat"
 	// KindSession 是密码登录换来的 dashboard access token，有效期短，

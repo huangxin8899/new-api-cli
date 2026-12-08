@@ -1,7 +1,7 @@
 ---
 name: new-api-model
 version: 1.0.0
-description: "New API 模型元数据管理：列出/搜索模型元数据、查看当前身份可调用的模型、找出缺元数据的模型、登记/更新/删除元数据（名称、描述、图标、标签、供应商、匹配规则）。当用户说「定价页缺模型描述」「登记新模型」「我能调哪些模型」时使用。不负责：渠道对模型的支持（走 new-api-channel）。"
+description: "New API 模型元数据管理：列出/搜索模型元数据、查看当前身份可调用的模型、找出缺元数据的模型、模型广场用量排行、登记/更新/批量删除元数据（名称、描述、图标、标签、供应商、匹配规则）。当用户说「定价页缺模型描述」「登记新模型」「我能调哪些模型」时使用。不负责：渠道对模型的支持（走 new-api-channel）。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -33,11 +33,21 @@ metadata:
 | `get <id>` | read | 管理员 | 单条元数据详情 |
 | `available` | read | 已登录 | **当前身份可调用的模型** |
 | `missing` | read | 管理员 | 渠道已支持但缺元数据的模型 |
+| `square-usage` | read | 管理员 | 模型广场最近 N 天的用量排行 |
 | `create` | write | 管理员 | 登记元数据 |
 | `update <id>` | write | 管理员 | 更新元数据 |
 | `delete <id>` | write | 管理员 | 删除元数据（不影响调用） |
+| `delete-batch <id>...` | **high-risk-write** | 管理员 | 批量删除，可同时移除渠道关联与定价 |
 
-`delete` 是 `write` 而非 high-risk —— 因为它只删展示信息。
+`delete` 是 `write` 而非 high-risk —— 因为它只删展示信息。`delete-batch` 则可能
+通过 `--remove-from-channels` 改变线上路由、通过 `--remove-pricing` 删除计费
+（仅超管），因此需要 `--yes`。
+
+```bash
+new-api-cli model square-usage --days 7
+new-api-cli model delete-batch 7 8 --yes
+new-api-cli model delete-batch 7 --remove-from-channels --yes
+```
 
 ## 我能调哪些模型
 

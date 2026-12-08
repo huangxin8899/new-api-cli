@@ -26,14 +26,20 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 两种凭据，按场景选：
 
   系统访问令牌（PAT）— 推荐。长期有效，无需续期，适合 CLI、CI 与 Agent。
-    在 New API 「个人设置 → 系统访问令牌」生成后，用 auth login --token 保存。
+    在 New API 网页端「个人设置 → 系统访问令牌」创建（可选权限范围），
+    再用 auth login --token 保存。新版服务端不允许通过 API 创建这类令牌，
+    因此 CLI 不再提供生成命令。
 
   密码登录 — 换来的是短期 access token，过期后需要重新登录。
-    适合临时排查；配合 --generate-token 可直接换成长期令牌。
+    适合临时排查；长期使用请改在网页端创建访问令牌。
 
-注意区分：这里说的令牌是「管理后台令牌」，不是 token 命令管理的「API 调用令牌（sk-...）」。`,
-		Example: `  # 用系统访问令牌登录（推荐）
-  new-api-cli auth login --token 1234abcd...
+注意区分：这里说的令牌是「管理后台令牌」（新版以 nap_ 开头、带权限范围），
+不是 token 命令管理的「API 调用令牌（sk-...）」。
+
+如果站点开启了密码登录加密（PASSWORD_LOGIN_ENCRYPTION_ENABLED），CLI 会自动
+获取站点公钥并加密密码后再提交，无需额外参数。`,
+		Example: `  # 用系统访问令牌登录（推荐，令牌在网页端创建）
+  new-api-cli auth login --token nap_xxxxxxxx...
 
   # 用户名密码登录（密码会交互式询问，不进 shell 历史）
   new-api-cli auth login -u admin
@@ -46,7 +52,6 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newLogoutCmd(f),
 		newStatusCmd(f),
 		newWhoamiCmd(f),
-		newTokenCmd(f),
 		newListCmd(f),
 	)
 	return cmd
@@ -54,11 +59,10 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 
 func newLoginCmd(f *cmdutil.Factory) *cobra.Command {
 	var (
-		token         string
-		username      string
-		password      string
-		twoFACode     string
-		generateToken bool
+		token     string
+		username  string
+		password  string
+		twoFACode string
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -70,31 +74,31 @@ func newLoginCmd(f *cmdutil.Factory) *cobra.Command {
   -u <用户名>              交互式询问密码后登录
   -u <用户名> -p <密码>    完全非交互（注意密码会进入 shell 历史与进程列表）
 
+系统访问令牌需要先在网页端「个人设置 → 系统访问令牌」创建 —— 新版服务端
+把创建接口限制在浏览器会话内。密码登录得到的是短期会话令牌。
+
 登录成功后会调用 /api/user/self 校验令牌可用并记录身份。`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runLogin(cmdutil.Context(cmd), f, loginOptions{
 				Token: token, Username: username, Password: password,
-				TwoFACode: twoFACode, GenerateToken: generateToken,
+				TwoFACode: twoFACode,
 			})
 		},
 	}
-	cmd.Flags().StringVar(&token, "token", "", "系统访问令牌（在个人设置页生成）")
+	cmd.Flags().StringVar(&token, "token", "", "系统访问令牌（在网页端个人设置页创建）")
 	cmd.Flags().StringVarP(&username, "username", "u", "", "登录用户名")
 	cmd.Flags().StringVarP(&password, "password", "p", "", "登录密码（不传则交互式询问）")
 	cmd.Flags().StringVar(&twoFACode, "code", "", "两步验证码（账号开启 2FA 时需要）")
-	cmd.Flags().BoolVar(&generateToken, "generate-token", false,
-		"登录后生成长期系统访问令牌并保存（会使该账号已有的系统访问令牌失效）")
 	cmdutil.SetRisk(cmd, cmdutil.RiskWrite)
 	return cmd
 }
 
 type loginOptions struct {
-	Token         string
-	Username      string
-	Password      string
-	TwoFACode     string
-	GenerateToken bool
+	Token     string
+	Username  string
+	Password  string
+	TwoFACode string
 }
 
 func runLogin(ctx context.Context, f *cmdutil.Factory, opts loginOptions) error {
@@ -130,20 +134,6 @@ func runLogin(ctx context.Context, f *cmdutil.Factory, opts loginOptions) error 
 	}
 	applySelf(cred, self)
 
-	if opts.GenerateToken && cred.Kind != cfg.KindPAT {
-		if err := f.Confirm("生成新的系统访问令牌（该账号已有的系统访问令牌会立即失效）"); err != nil {
-			return err
-		}
-		pat, err := generatePAT(ctx, &probe)
-		if err != nil {
-			return err
-		}
-		cred.Kind = cfg.KindPAT
-		cred.Token = pat
-		cred.RefreshToken = ""
-		cred.ExpiresAt = 0
-	}
-
 	if err := cfg.SaveCredential(settings.Profile, cred); err != nil {
 		return err
 	}
@@ -171,7 +161,7 @@ func runLogin(ctx context.Context, f *cmdutil.Factory, opts loginOptions) error 
 	if cred.ExpiresAt > 0 {
 		data["expires_at"] = cred.ExpiresAt
 		data["expires_at_human"] = time.Unix(cred.ExpiresAt, 0).Format(time.RFC3339)
-		msg += fmt.Sprintf("；令牌在 %s 过期，届时需重新登录（加 --generate-token 可换成长期令牌）",
+		msg += fmt.Sprintf("；会话在 %s 过期，长期使用请在网页端创建系统访问令牌",
 			time.Unix(cred.ExpiresAt, 0).Format("2006-01-02 15:04"))
 	}
 	return f.EmitResult(output.Result{Data: data, Message: msg})
@@ -224,10 +214,31 @@ func passwordLogin(ctx context.Context, f *cmdutil.Factory, settings *cfg.Settin
 	c.Verbose = f.Globals.Verbose
 	c.Log = f.IOStreams.Err
 
+	body := map[string]string{"username": username, "password": password}
+	// 新版服务端可以要求密码在传输前加密。先问一次公钥；旧版没有这个
+	// 接口（404），按未开启处理，继续走明文登录。
+	if key, err := fetchLoginEncryptionKey(ctx, c); err != nil {
+		if !isNotFound(err) {
+			return nil, err
+		}
+	} else if key != nil && key.Enabled {
+		encrypted, err := encryptPasswordV2(password, key.KID, key.PublicKey)
+		if err != nil {
+			return nil, errs.NewAuthError(errs.SubtypeLoginFailed,
+				"站点要求加密登录，但加密密码失败: %v", err).
+				WithHint("确认站点公钥可用；必要时改用 auth login --token")
+		}
+		body = map[string]string{
+			"username":           username,
+			"password_encrypted": encrypted,
+			"encryption_key_id":  key.KID,
+		}
+	}
+
 	resp, err := c.Do(ctx, client.Request{
 		Method: http.MethodPost,
 		Path:   "/api/user/login",
-		Body:   map[string]string{"username": username, "password": password},
+		Body:   body,
 		NoAuth: true,
 	})
 	if err != nil {
@@ -239,7 +250,12 @@ func passwordLogin(ctx context.Context, f *cmdutil.Factory, settings *cfg.Settin
 		return nil, err
 	}
 
-	if bundle.Require2FA {
+	if bundle.Require2FA || bundle.RequireVerification {
+		if bundle.RequireVerification && !bundle.hasMethod("2fa") {
+			return nil, errs.NewAuthError(errs.Subtype2FARequired,
+				"该账号的登录验证不支持 2FA 验证码").
+				WithHint("该站点要求其他验证方式（如 Passkey）；请在网页端登录，或改用系统访问令牌（auth login --token）")
+		}
 		code := opts.TwoFACode
 		if code == "" {
 			if !p.Interactive() {
@@ -253,10 +269,16 @@ func passwordLogin(ctx context.Context, f *cmdutil.Factory, settings *cfg.Settin
 				return nil, err
 			}
 		}
+		verifyPath := "/api/user/login/2fa"
+		verifyBody := map[string]string{"code": code, "flow_token": bundle.FlowToken}
+		if bundle.RequireVerification {
+			verifyPath = "/api/user/login/verify"
+			verifyBody["method"] = "2fa"
+		}
 		resp, err = c.Do(ctx, client.Request{
 			Method: http.MethodPost,
-			Path:   "/api/user/login/2fa",
-			Body:   map[string]string{"code": code, "flow_token": bundle.FlowToken},
+			Path:   verifyPath,
+			Body:   verifyBody,
 			NoAuth: true,
 		})
 		if err != nil {
@@ -293,15 +315,33 @@ func passwordLogin(ctx context.Context, f *cmdutil.Factory, settings *cfg.Settin
 const refreshCookieName = "new_api_refresh"
 
 type authBundle struct {
-	AccessToken     string `json:"access_token"`
-	TokenType       string `json:"token_type"`
-	AccessExpiresAt int64  `json:"access_expires_at"`
-	Require2FA      bool   `json:"require_2fa"`
-	FlowToken       string `json:"flow_token"`
-	Session         struct {
+	AccessToken         string `json:"access_token"`
+	TokenType           string `json:"token_type"`
+	AccessExpiresAt     int64  `json:"access_expires_at"`
+	Require2FA          bool   `json:"require_2fa"`          // 旧版挑战字段
+	RequireVerification bool   `json:"require_verification"` // 新版挑战字段
+	FlowToken           string `json:"flow_token"`
+	Methods             []struct {
+		Method    string `json:"method"`
+		Available bool   `json:"available"`
+	} `json:"methods"`
+	Session struct {
 		SID string `json:"sid"`
 	} `json:"session"`
 	User map[string]any `json:"user"`
+}
+
+// hasMethod 判断新版挑战里是否提供可用的指定验证方式。
+func (b *authBundle) hasMethod(method string) bool {
+	if len(b.Methods) == 0 {
+		return true // 旧版未声明方式时按支持 2FA 处理
+	}
+	for _, m := range b.Methods {
+		if m.Method == method && m.Available {
+			return true
+		}
+	}
+	return false
 }
 
 func readSetCookies(h http.Header) []*http.Cookie {
@@ -350,22 +390,10 @@ func applySelf(cred *cfg.Credential, self map[string]any) {
 	}
 }
 
-// generatePAT 调用 /api/user/token 生成新的系统访问令牌。
-// 服务端会覆盖账号上的旧令牌，所以调用方必须先确认。
-func generatePAT(ctx context.Context, settings *cfg.Settings) (string, error) {
-	c := client.New(settings)
-	resp, err := c.Do(ctx, client.Request{Method: http.MethodGet, Path: "/api/user/token"})
-	if err != nil {
-		return "", err
-	}
-	var pat string
-	if err := resp.Decode(&pat); err != nil {
-		return "", err
-	}
-	if pat == "" {
-		return "", errs.NewAPIError(errs.SubtypeBadResponse, "服务端未返回系统访问令牌")
-	}
-	return pat, nil
+// isNotFound 判断服务端是否返回「接口不存在」，用于兼容旧版站点。
+func isNotFound(err error) bool {
+	typed, ok := errs.Unwrap(err)
+	return ok && typed.Subtype == errs.SubtypeNotFound
 }
 
 func newLogoutCmd(f *cmdutil.Factory) *cobra.Command {
@@ -473,16 +501,16 @@ func newStatusCmd(f *cmdutil.Factory) *cobra.Command {
 			cred, _ := cfg.LoadCredential(settings.Profile)
 
 			data := map[string]any{
-				"profile":      settings.Profile,
-				"base_url":     settings.BaseURL,
-				"token_source": settings.TokenSource,
-				"username":     self["username"],
-				"user_id":      self["id"],
-				"display_name": self["display_name"],
-				"email":        self["email"],
-				"group":        self["group"],
-				"quota":        self["quota"],
-				"used_quota":   self["used_quota"],
+				"profile":       settings.Profile,
+				"base_url":      settings.BaseURL,
+				"token_source":  settings.TokenSource,
+				"username":      self["username"],
+				"user_id":       self["id"],
+				"display_name":  self["display_name"],
+				"email":         self["email"],
+				"group":         self["group"],
+				"quota":         self["quota"],
+				"used_quota":    self["used_quota"],
 				"request_count": self["request_count"],
 			}
 			if role, ok := self["role"].(float64); ok {
@@ -530,59 +558,6 @@ func newWhoamiCmd(f *cmdutil.Factory) *cobra.Command {
 		},
 	}
 	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
-	return cmd
-}
-
-func newTokenCmd(f *cmdutil.Factory) *cobra.Command {
-	var save bool
-	cmd := &cobra.Command{
-		Use:   "token",
-		Short: "生成新的系统访问令牌（管理后台令牌）",
-		Long: `调用 /api/user/token 生成新的系统访问令牌。
-
-服务端每个账号只保留一个系统访问令牌，生成新的会立即让旧令牌失效 ——
-包括其他机器、其他 CI 上正在使用的那一份。
-
-需要的是给客户端调用模型用的 sk- 令牌？那是 new-api-cli token create。`,
-		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			settings, err := f.Settings()
-			if err != nil {
-				return err
-			}
-			if err := settings.RequireToken(); err != nil {
-				return err
-			}
-			if err := f.Confirm("生成新的系统访问令牌（该账号已有的系统访问令牌会立即失效）"); err != nil {
-				return err
-			}
-			pat, err := generatePAT(cmdutil.Context(cmd), settings)
-			if err != nil {
-				return err
-			}
-			data := map[string]any{"token": pat}
-			msg := "已生成新的系统访问令牌，旧令牌已失效"
-			if save {
-				cred, _ := cfg.LoadCredential(settings.Profile)
-				if cred == nil {
-					cred = &cfg.Credential{}
-				}
-				cred.Kind = cfg.KindPAT
-				cred.Token = pat
-				cred.RefreshToken = ""
-				cred.ExpiresAt = 0
-				cred.BaseURL = settings.BaseURL
-				if err := cfg.SaveCredential(settings.Profile, cred); err != nil {
-					return err
-				}
-				data["saved_to_profile"] = settings.Profile
-				msg += fmt.Sprintf("，并已保存到 profile %q", settings.Profile)
-			}
-			return f.EmitResult(output.Result{Data: data, Message: msg})
-		},
-	}
-	cmd.Flags().BoolVar(&save, "save", true, "同时保存到当前 profile")
-	cmdutil.SetRisk(cmd, cmdutil.RiskHighRisk)
 	return cmd
 }
 

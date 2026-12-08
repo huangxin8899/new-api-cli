@@ -1,7 +1,7 @@
 ---
 name: new-api-channel
 version: 1.0.0
-description: "New API 上游渠道管理：查看/搜索渠道、新建与改配置、启停、连通性测试、余额刷新、按标签批量操作、修复渠道-模型关联表。当用户问「某模型调不通」「渠道被禁用了」「上游余额」「换 key」「加一个新上游」时使用。不负责：sk- 调用令牌（走 new-api-token）、模型元数据（走 new-api-model）。"
+description: "New API 上游渠道管理：查看/搜索渠道、新建与改配置、启停、连通性测试、余额刷新（含后台任务进度）、优先级排序、按标签批量操作、修复渠道-模型关联表。当用户问「某模型调不通」「渠道被禁用了」「上游余额」「换 key」「加一个新上游」时使用。不负责：sk- 调用令牌（走 new-api-token）、模型元数据（走 new-api-model）。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -33,11 +33,16 @@ metadata:
 | `get <id>` | read | 单个渠道详情（不含 key） |
 | `models` | read | 模型清单 |
 | `tag models <tag>` | read | 某标签下渠道支持的模型 |
+| `priority list` | read | 查看渠道优先级顺序与 revision |
+| `default-base-urls` | read | 各渠道类型的默认上游地址 |
+| `vllm-status <id>` / `sglang-status <id>` | read | 自托管推理渠道的运行状态 |
 | [`create`](references/new-api-channel-create.md) | write | 新建渠道 |
 | [`update <id>`](references/new-api-channel-update.md) | write | 改配置（只改传入字段） |
 | `enable <id>...` | write | 启用 |
 | [`test`](references/new-api-channel-test.md) | write | 连通性测试（向上游发真实请求） |
-| `balance [id]` | write | 刷新余额 |
+| `balance [id]` | write | 刷新余额；`--all` 转入后台任务 |
+| `balance-task <task_id>` | read | 查询全量余额刷新任务进度 |
+| `priority move <id>` | write | 把渠道移到另一个渠道之前/之后 |
 | `tag set <id>...` | write | 批量打标签 |
 | `tag enable <tag>` | write | 启用标签下全部渠道 |
 | `fix` | write | 重建渠道-模型关联表 |
@@ -112,10 +117,28 @@ new-api-cli channel delete --disabled --yes      # 清理全部已禁用渠道
 
 ```bash
 new-api-cli channel balance 7        # 刷新单个
-new-api-cli channel balance --all    # 刷新全部
+new-api-cli channel balance --all    # 启动全量刷新后台任务，返回 task_id
+
+# 查看全量刷新进度
+new-api-cli channel balance-task <task_id>
 ```
 
+`--all` 在新版服务端改为**后台任务**，不会等全部渠道刷新完才返回；用 `balance-task`
+读取 `status` / `state` / `error`。
+
 余额为 0 通常表示**该渠道类型不支持余额查询**，不是真的没钱 —— `+health` 的低余额判定因此跳过了 0 值。
+
+## 优先级顺序
+
+渠道按 `priority` 从高到低参与调度。需要精确调整顺序时：
+
+```bash
+new-api-cli channel priority list                    # 当前顺序 + revision
+new-api-cli channel priority move 7 --before 3       # 把 7 挪到 3 前面
+new-api-cli channel priority move 7 --after 3 --preview   # 先预览变化
+```
+
+`move` 会先读 revision 再提交；服务端拒绝基于过期 revision 的修改，避免并发互相覆盖。
 
 ## 标签批量操作
 

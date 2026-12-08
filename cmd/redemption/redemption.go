@@ -32,6 +32,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newCreateCmd(f),
 		newUpdateCmd(f),
 		newDeleteCmd(f),
+		newDeleteBatchCmd(f),
 		newPruneCmd(f),
 	)
 	return cmd
@@ -271,6 +272,40 @@ func newDeleteCmd(f *cmdutil.Factory) *cobra.Command {
 				Method: "DELETE",
 				Path:   fmt.Sprintf("/api/redemption/%d", id),
 			}, cmdutil.WithFallback(map[string]any{"id": id, "deleted": true}))
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskHighRisk)
+	return cmd
+}
+
+func newDeleteBatchCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "delete-batch <id>...",
+		Short: "按 ID 批量删除兑换码（不可恢复）",
+		Long: `一次删除多个兑换码，服务端单次最多接受 1000 个 ID。
+
+与 prune 的区别：这里删除的是你显式指定的记录，不管它们是否已失效。`,
+		Args:    cobra.MinimumNArgs(1),
+		Example: "  new-api-cli redemption delete-batch 1 2 3 --yes\n  new-api-cli redemption delete-batch 1,2,3 --yes",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ids, err := cmdutil.ParseIDs(args, "<id>")
+			if err != nil {
+				return err
+			}
+			if len(ids) > 1000 {
+				return errs.NewValidationError(errs.SubtypeInvalidArgument,
+					"单次最多删除 1000 个兑换码，收到 %d 个", len(ids)).
+					WithHint("分批执行，或先用 --all 列表确认范围").
+					WithParams("<id>")
+			}
+			if err := f.Confirm(fmt.Sprintf("批量删除 %d 个兑换码 %v", len(ids), ids)); err != nil {
+				return err
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "POST",
+				Path:   "/api/redemption/batch",
+				Body:   map[string]any{"ids": ids},
+			}, cmdutil.WithMessage("data 为实际删除的条数"))
 		},
 	}
 	cmdutil.SetRisk(cmd, cmdutil.RiskHighRisk)

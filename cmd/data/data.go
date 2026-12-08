@@ -29,6 +29,7 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newUsersCmd(f),
 		newSelfCmd(f),
 		newFlowCmd(f),
+		newPerfMetricsCmd(f),
 	)
 	return cmd
 }
@@ -220,6 +221,37 @@ func newFlowCmd(f *cmdutil.Factory) *cobra.Command {
 	cmd.Flags().StringVar(&username, "username", "", "只看该用户（需管理员）")
 	cmd.Flags().BoolVar(&self, "self", false, "只看自己，普通用户用这个")
 	cmd.Flags().StringSliceVar(&columns, "columns", nil, "table/csv 输出的列")
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newPerfMetricsCmd(f *cmdutil.Factory) *cobra.Command {
+	var hours int
+	var recentModels []string
+	cmd := &cobra.Command{
+		Use:   "perf-metrics",
+		Short: "仪表盘性能指标汇总（需管理员）",
+		Long: `读取仪表盘视角的模型性能汇总，覆盖全部分组。
+
+需要用 ` + "`status perf-metrics`" + ` 的公开视角时改走 status 域。`,
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli data perf-metrics --hours 24\n  new-api-cli data perf-metrics --recent-model gpt-4o",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			q := cmdutil.NewQuery().Int("hours", hours)
+			for _, m := range recentModels {
+				if m != "" {
+					q.Values().Add("recent_model", m)
+				}
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/data/perf-metrics/summary",
+				Query:  q.Values(),
+			})
+		},
+	}
+	cmd.Flags().IntVar(&hours, "hours", 24, "统计最近多少小时")
+	cmd.Flags().StringSliceVar(&recentModels, "recent-model", nil, "额外包含的模型，可重复")
 	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
 	return cmd
 }

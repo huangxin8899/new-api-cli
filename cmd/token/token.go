@@ -16,7 +16,7 @@ import (
 var defaultColumns = []string{"id", "name", "status", "key", "used_quota", "remain_quota", "unlimited_quota", "group", "expired_time"}
 
 // specFlags 列出所有可变字段的 flag 名，供"是否有改动"判定复用。
-var specFlags = []string{"name", "quota", "unlimited", "expired-at", "group", "model-limits", "allow-ips", "cross-group-retry", "status"}
+var specFlags = []string{"name", "quota", "unlimited", "expired-at", "group", "model-limits", "allow-ips", "cross-group-retry", "auto-groups", "allow-user-quota-query", "status"}
 
 // NewCmd 构造 token 命令树。
 func NewCmd(f *cmdutil.Factory) *cobra.Command {
@@ -32,10 +32,31 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newSearchCmd(f),
 		newGetCmd(f),
 		newKeyCmd(f),
+		newAutoGroupsCmd(f),
 		newCreateCmd(f),
 		newUpdateCmd(f),
 		newDeleteCmd(f),
 	)
+	return cmd
+}
+
+func newAutoGroupsCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "auto-groups",
+		Short: "列出 auto 分组可选的分组与数量上限",
+		Long: `查询当前用户可以把 auto 分组的令牌限定到哪些可选分组。
+
+返回值里的 max_count 是单个令牌最多能选几个分组。`,
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli token auto-groups",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/token/auto-groups",
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
 	return cmd
 }
 
@@ -147,15 +168,17 @@ func newKeyCmd(f *cmdutil.Factory) *cobra.Command {
 // tokenSpec 收拢令牌的可变字段。不用指针：改动与否由 Flags().Changed 判定，
 // 这样 update 能把"用户显式传了什么"与"零值"区分开。
 type tokenSpec struct {
-	name            string
-	quota           int
-	unlimited       bool
-	expiredAt       string
-	group           string
-	modelLimits     string
-	allowIPs        string
-	crossGroupRetry bool
-	status          int
+	name                string
+	quota               int
+	unlimited           bool
+	expiredAt           string
+	group               string
+	modelLimits         string
+	allowIPs            string
+	crossGroupRetry     bool
+	autoGroups          string
+	allowUserQuotaQuery bool
+	status              int
 }
 
 func (s *tokenSpec) register(cmd *cobra.Command) {
@@ -168,7 +191,25 @@ func (s *tokenSpec) register(cmd *cobra.Command) {
 	fl.StringVar(&s.modelLimits, "model-limits", "", "允许的模型，逗号分隔（留空为不限制）")
 	fl.StringVar(&s.allowIPs, "allow-ips", "", "允许的 IP，逗号分隔")
 	fl.BoolVar(&s.crossGroupRetry, "cross-group-retry", false, "跨分组重试（仅 auto 分组有效）")
+	fl.StringVar(&s.autoGroups, "auto-groups", "", "auto 分组可选的子分组，逗号分隔（留空清除）")
+	fl.BoolVar(&s.allowUserQuotaQuery, "allow-user-quota-query", false, "允许用此令牌查询所属用户的额度")
 	fl.IntVar(&s.status, "status", 0, "状态：1 启用 2 禁用")
+}
+
+// splitAutoGroups 把逗号分隔的分组名转成接口要求的数组。
+func splitAutoGroups(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{}
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // expiredTimeValue 把 --expired-at 映射到接口的 int64 字段，-1 是"永不过期"。
@@ -204,6 +245,12 @@ func newCreateCmd(f *cmdutil.Factory) *cobra.Command {
 			}
 			if spec.allowIPs != "" {
 				body["allow_ips"] = spec.allowIPs
+			}
+			if cmd.Flags().Changed("auto-groups") {
+				body["auto_groups"] = splitAutoGroups(spec.autoGroups)
+			}
+			if cmd.Flags().Changed("allow-user-quota-query") {
+				body["allow_user_quota_query"] = spec.allowUserQuotaQuery
 			}
 			if cmd.Flags().Changed("expired-at") {
 				v, err := expiredTimeValue(spec.expiredAt)
@@ -257,7 +304,7 @@ status_only 快路径，不做读改写。`,
 			query := cmdutil.NewQuery()
 
 			// 只改状态时走服务端快路径，避免整体替换带来的字段丢失风险。
-			if fl.Changed("status") && !cmdutil.AnyFlagChanged(cmd, "name", "quota", "unlimited", "expired-at", "group", "model-limits", "allow-ips", "cross-group-retry") {
+			if fl.Changed("status") && !cmdutil.AnyFlagChanged(cmd, "name", "quota", "unlimited", "expired-at", "group", "model-limits", "allow-ips", "cross-group-retry", "auto-groups", "allow-user-quota-query") {
 				body["status"] = spec.status
 				query.Str("status_only", "1")
 			} else {
@@ -286,6 +333,12 @@ status_only 快路径，不做读改写。`,
 				}
 				if fl.Changed("allow-ips") {
 					body["allow_ips"] = spec.allowIPs
+				}
+				if fl.Changed("auto-groups") {
+					body["auto_groups"] = splitAutoGroups(spec.autoGroups)
+				}
+				if fl.Changed("allow-user-quota-query") {
+					body["allow_user_quota_query"] = spec.allowUserQuotaQuery
 				}
 				if fl.Changed("model-limits") {
 					body["model_limits"] = spec.modelLimits

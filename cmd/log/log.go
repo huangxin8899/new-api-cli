@@ -2,6 +2,10 @@
 package log
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/huangxin8899/new-api-cli/errs"
@@ -40,6 +44,8 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newListCmd(f, true),
 		newStatCmd(f, false),
 		newStatCmd(f, true),
+		newExportCmd(f, false),
+		newExportCmd(f, true),
 	)
 	return cmd
 }
@@ -160,6 +166,134 @@ func newListCmd(f *cmdutil.Factory, self bool) *cobra.Command {
 	filter.register(cmd, self)
 	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
 	return cmd
+}
+
+// newExportCmd 把匹配的日志导出为 NDJSON。服务端流式返回，每条日志一行，
+// 最后一行是结果信封（含 count）；这里把它剥掉，只保留干净的数据行。
+func newExportCmd(f *cmdutil.Factory, self bool) *cobra.Command {
+	var filter logFilter
+	var output string
+	use, short, path := "export", "导出全站日志为 NDJSON（需管理员）", "/api/log/export"
+	if self {
+		use, short, path = "self-export", "导出自己的日志为 NDJSON", "/api/log/self/export"
+	}
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: short,
+		Long: `按过滤条件导出日志，每行一条 JSON（NDJSON）。
+
+服务端会限制可导出的时间跨度，且同一用户同时只能有一个导出任务。
+默认写到 stdout；用 --output <file> 写入文件。导出不受 --format 影响。
+
+` + "`self-export`" + ` 需要站点开启用户日志导出。`,
+		Args:    cobra.NoArgs,
+		Example: "  new-api-cli log export --since 24h > logs.ndjson\n  new-api-cli log export --type error --since 7d --output errors.ndjson",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			q, err := filter.query(cmd)
+			if err != nil {
+				return err
+			}
+			req := client.Request{Method: "GET", Path: path, Query: q.Values()}
+			if f.Globals.DryRun {
+				return f.DryRunResult(req)
+			}
+			settings, err := f.Settings()
+			if err != nil {
+				return err
+			}
+			if err := settings.RequireToken(); err != nil {
+				return err
+			}
+			c, err := f.Client()
+			if err != nil {
+				return err
+			}
+			resp, err := c.DoRaw(cmdutil.Context(cmd), req)
+			if err != nil {
+				return err
+			}
+			if resp.HTTPStatus >= 400 {
+				return errs.NewAPIError("", "导出失败（HTTP %d）：%s", resp.HTTPStatus, firstLine(resp.Body)).
+					WithHint("确认当前账号有日志导出权限，且时间跨度未超过站点上限")
+			}
+			body, count, err := stripExportFooter(resp.Body)
+			if err != nil {
+				return err
+			}
+
+			dest := cmd.OutOrStdout()
+			var file *os.File
+			if output != "" && output != "-" {
+				file, err = os.Create(output)
+				if err != nil {
+					return errs.NewValidationError(errs.SubtypeFileIO,
+						"创建导出文件失败: %v", err).WithParams("--output")
+				}
+				defer file.Close()
+				dest = file
+			}
+			if _, err := dest.Write(body); err != nil {
+				return errs.NewInternalError("写入导出结果失败: %v", err)
+			}
+			if file != nil {
+				e, err := f.Emitter()
+				if err == nil {
+					e.Info("已导出 %d 条日志到 %s", count, output)
+				}
+			}
+			return nil
+		},
+	}
+	filter.register(cmd, self)
+	cmd.Flags().StringVarP(&output, "output", "o", "-", "输出文件路径，- 表示 stdout")
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+// stripExportFooter 剥掉服务端在流末尾追加的 {"success":...} 结果行。
+func stripExportFooter(body []byte) ([]byte, int, error) {
+	trimmed := bytes.TrimRight(body, "\r\n")
+	if len(trimmed) == 0 {
+		return body, 0, nil
+	}
+	idx := bytes.LastIndexByte(trimmed, '\n')
+	last := trimmed
+	if idx >= 0 {
+		last = trimmed[idx+1:]
+	}
+	var env struct {
+		Success *bool  `json:"success"`
+		Message string `json:"message"`
+		Data    struct {
+			Count int `json:"count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(last), &env); err != nil || env.Success == nil {
+		return body, 0, nil
+	}
+	out := []byte(nil)
+	if idx >= 0 {
+		out = bytes.TrimRight(trimmed[:idx], "\r\n")
+		if len(out) > 0 {
+			out = append(out, '\n')
+		}
+	}
+	if !*env.Success {
+		return out, 0, errs.NewAPIError("", "导出中断：%s", env.Message)
+	}
+	return out, env.Data.Count, nil
+}
+
+func firstLine(body []byte) string {
+	line := string(body)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = line[:i]
+	}
+	line = strings.TrimSpace(line)
+	if len(line) > 200 {
+		line = line[:200] + "…"
+	}
+	return line
 }
 
 func newStatCmd(f *cmdutil.Factory, self bool) *cobra.Command {

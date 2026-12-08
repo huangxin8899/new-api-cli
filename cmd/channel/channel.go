@@ -42,6 +42,11 @@ func NewCmd(f *cmdutil.Factory) *cobra.Command {
 		newDisableCmd(f),
 		newTestCmd(f),
 		newBalanceCmd(f),
+		newBalanceTaskCmd(f),
+		newPriorityCmd(f),
+		newDefaultBaseURLsCmd(f),
+		newVLLMStatusCmd(f),
+		newSGLangStatusCmd(f),
 		newModelsCmd(f),
 		newTagCmd(f),
 		newFixCmd(f),
@@ -602,7 +607,7 @@ func newBalanceCmd(f *cmdutil.Factory) *cobra.Command {
 				return f.RunSingle(cmdutil.Context(cmd), client.Request{
 					Method: "GET",
 					Path:   "/api/channel/update_balance",
-				})
+				}, cmdutil.WithMessage("余额刷新已转入后台任务；用 `new-api-cli channel balance-task <task_id>` 查看进度"))
 			}
 			id, err := cmdutil.ParseID(args[0], "<id>")
 			if err != nil {
@@ -616,6 +621,169 @@ func newBalanceCmd(f *cmdutil.Factory) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "刷新所有渠道余额")
 	cmdutil.SetRisk(cmd, cmdutil.RiskWrite)
+	return cmd
+}
+
+func newBalanceTaskCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "balance-task <task_id>",
+		Short: "查看全量余额刷新任务的进度",
+		Long: `读取 channel balance --all 启动的后台任务状态。
+
+status 与 state 由服务端给出，error 非空表示任务失败。`,
+		Args:    cobra.ExactArgs(1),
+		Example: "  new-api-cli channel balance-task 3f9a1c...",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   fmt.Sprintf("/api/channel/update_balance/task/%s", args[0]),
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newPriorityCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "priority <subcommand>",
+		Short: "查看与调整渠道优先级顺序",
+		Long: `渠道按 priority 从高到低参与调度。
+
+list 返回当前顺序与 revision；move 基于该 revision 做一次移动，
+服务端会拒绝基于过期 revision 的修改，避免并发覆盖。`,
+	}
+	cmd.AddCommand(newPriorityListCmd(f), newPriorityMoveCmd(f))
+	return cmd
+}
+
+func newPriorityListCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "list",
+		Short: "查看渠道优先级顺序",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/channel/priority/order",
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newPriorityMoveCmd(f *cmdutil.Factory) *cobra.Command {
+	var before, after int
+	var preview bool
+	cmd := &cobra.Command{
+		Use:   "move <id> (--before <target-id> | --after <target-id>)",
+		Short: "把渠道移动到另一个渠道之前或之后",
+		Long: `调整单个渠道在优先级序列中的位置。
+
+先读取当前顺序拿到 revision，再提交移动；--preview 只返回将要发生的变化，
+不落库。`,
+		Args:    cobra.ExactArgs(1),
+		Example: "  new-api-cli channel priority move 7 --before 3\n  new-api-cli channel priority move 7 --after 3 --preview",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := cmdutil.ParseID(args[0], "<id>")
+			if err != nil {
+				return err
+			}
+			fl := cmd.Flags()
+			if fl.Changed("before") == fl.Changed("after") {
+				return errs.NewValidationError(errs.SubtypeInvalidArgument,
+					"--before 与 --after 必须且只能给一个").
+					WithParams("--before", "--after")
+			}
+			target, position := before, "before"
+			if fl.Changed("after") {
+				target, position = after, "after"
+			}
+			if target <= 0 {
+				return errs.NewValidationError(errs.SubtypeInvalidArgument,
+					"目标渠道 ID 需要是正整数").
+					WithParams("--before", "--after")
+			}
+			ctx := cmdutil.Context(cmd)
+			cur, err := f.FetchObject(ctx, "/api/channel/priority/order", "渠道优先级顺序")
+			if err != nil {
+				return err
+			}
+			revision, _ := cur["revision"].(string)
+			return f.RunSingle(ctx, client.Request{
+				Method: "POST",
+				Path:   "/api/channel/priority/reorder",
+				Body: map[string]any{
+					"revision":  revision,
+					"id":        id,
+					"target_id": target,
+					"position":  position,
+					"preview":   preview,
+				},
+			})
+		},
+	}
+	cmd.Flags().IntVar(&before, "before", 0, "移动到该渠道之前")
+	cmd.Flags().IntVar(&after, "after", 0, "移动到该渠道之后")
+	cmd.Flags().BoolVar(&preview, "preview", false, "只预览变化，不落库")
+	cmdutil.SetRisk(cmd, cmdutil.RiskWrite)
+	return cmd
+}
+
+func newDefaultBaseURLsCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "default-base-urls",
+		Short: "列出各渠道类型的默认上游地址",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   "/api/channel/default_base_urls",
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newVLLMStatusCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "vllm-status <id>",
+		Short: "查看 vLLM 渠道的运行状态",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := cmdutil.ParseID(args[0], "<id>")
+			if err != nil {
+				return err
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   fmt.Sprintf("/api/channel/%d/vllm/status", id),
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
+	return cmd
+}
+
+func newSGLangStatusCmd(f *cmdutil.Factory) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "sglang-status <id>",
+		Short: "查看 SGLang 渠道的运行状态",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := cmdutil.ParseID(args[0], "<id>")
+			if err != nil {
+				return err
+			}
+			return f.RunSingle(cmdutil.Context(cmd), client.Request{
+				Method: "GET",
+				Path:   fmt.Sprintf("/api/channel/%d/sglang/status", id),
+			})
+		},
+	}
+	cmdutil.SetRisk(cmd, cmdutil.RiskRead)
 	return cmd
 }
 

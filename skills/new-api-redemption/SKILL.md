@@ -1,7 +1,7 @@
 ---
 name: new-api-redemption
 version: 1.0.0
-description: "New API 兑换码管理：批量签发兑换码、列出与搜索、改额度与状态、删除与清理失效码。当用户说「生成一批充值码」「兑换码发出去了要作废」「清理用过的码」时使用。"
+description: "New API 兑换码管理：批量签发兑换码、列出与搜索、改额度与状态、按 ID 批量删除、清理失效码。当用户说「生成一批充值码」「兑换码发出去了要作废」「清理用过的码」时使用。"
 metadata:
   requires:
     bins: ["new-api-cli"]
@@ -28,6 +28,7 @@ metadata:
 | `create` | write | 批量签发 |
 | `update <id>` | write | 改名称、额度、状态、过期 |
 | `delete <id>` | **high-risk-write** | 删除，不可恢复 |
+| `delete-batch <id>...` | **high-risk-write** | 按 ID 批量删除，单次最多 1000 个 |
 | `prune` | **high-risk-write** | 清理全部已失效码 |
 
 ## 批量签发

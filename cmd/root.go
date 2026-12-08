@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/huangxin8899/new-api-cli/cmd/api"
+	"github.com/huangxin8899/new-api-cli/cmd/audit"
 	"github.com/huangxin8899/new-api-cli/cmd/auth"
 	"github.com/huangxin8899/new-api-cli/cmd/channel"
 	configcmd "github.com/huangxin8899/new-api-cli/cmd/config"
@@ -49,8 +50,8 @@ const rootLong = `new-api-cli — New API 网关命令行工具。
 const rootExample = `  # 首次配置（交互式，只需一次）
   new-api-cli config init
 
-  # 登录（推荐用系统访问令牌，在 New API 个人设置页生成）
-  new-api-cli auth login --token sk-xxxx
+  # 登录（推荐用系统访问令牌，在 New API 个人设置页创建）
+  new-api-cli auth login --token nap_xxxx
   new-api-cli auth status
 
   # 常用查询
@@ -150,7 +151,7 @@ func NewRootCmd(f *cmdutil.Factory) *cobra.Command {
 		modelcmd.NewCmd(f),
 		redemption.NewCmd(f),
 	)
-	addCommand(root, groupOps, log.NewCmd(f), data.NewCmd(f))
+	addCommand(root, groupOps, log.NewCmd(f), data.NewCmd(f), audit.NewCmd(f))
 	addCommand(root, groupSystem,
 		option.NewCmd(f),
 		statuscmd.NewCmd(f),
